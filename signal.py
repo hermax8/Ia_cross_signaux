@@ -216,6 +216,25 @@ def status_line(strat, bars):
     return f"• {strat['name']} : OUT, en attente{tail}"
 
 
+HEARTBEAT_HOUR_UTC = 18  # premier passage après 18 h UTC (≈ 19-20 h à Paris)
+
+
+def heartbeat_due(state, now=None):
+    """Vrai une fois par jour, au premier passage après HEARTBEAT_HOUR_UTC."""
+    now = now or datetime.now(timezone.utc)
+    return now.hour >= HEARTBEAT_HOUR_UTC and state.get("last_heartbeat_day") != now.strftime("%Y-%m-%d")
+
+
+def account_line():
+    """Valeur du compte Kraken en réel (sans jamais bloquer le bilan)."""
+    try:
+        if trading.settings()["mode"] != "reel":
+            return "Mode : simulation"
+        return f"Compte Kraken : {trading.account_value():.2f} $"
+    except Exception as e:
+        return f"Compte Kraken : lecture impossible ({e})"
+
+
 def send_telegram(text):
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat = os.environ.get("TELEGRAM_CHAT_ID")
@@ -274,7 +293,11 @@ def main():
 
     status = ("📊 État des signaux\n" + "\n".join(lines)
               + "\n(% du capital : moitié en BTC acheté, moitié en alts vendues, hors frais)")
-    if want_status or new_strategy:
+    if heartbeat_due(state):
+        send_telegram("✅ BILAN DU JOUR — IA+CROSS en marche\n" + "\n".join(lines)
+                      + "\n" + account_line())
+        state["last_heartbeat_day"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    elif want_status or new_strategy:
         send_telegram(status)
     try:
         trading.handle(state, changes, STRATEGIES, send_telegram)
