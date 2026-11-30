@@ -12,6 +12,10 @@ on:
         description: "Envoyer aussi un message d'état sur Telegram"
         type: boolean
         default: true
+      reprendre:
+        description: "Relancer le bot Kraken après un coupe-circuit"
+        type: boolean
+        default: false
       test_kraken:
         description: "Tester seulement la connexion Kraken (solde et positions, aucun ordre)"
         type: boolean
@@ -43,6 +47,7 @@ jobs:
           PART_TOP10: ${{ vars.PART_TOP10 }}
           PART_DOT: ${{ vars.PART_DOT }}
           CAPITAL_SIMULATION: ${{ vars.CAPITAL_SIMULATION }}
+          REPRENDRE: ${{ (github.event_name == 'workflow_dispatch' && inputs.reprendre) && '1' || '' }}
         run: >-
           python signal.py
           ${{ (github.event_name == 'workflow_dispatch' && inputs.status) && '--status' || '' }}

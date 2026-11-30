@@ -20,6 +20,7 @@ import urllib.request
 
 BASE = "https://futures.kraken.com/derivatives"
 MAX_LEVIER = 10
+COUPE_CIRCUIT = 0.25  # tout fermer et mettre en pause à -25 % depuis le plus haut du compte
 
 # Binance (calcul des signaux) -> contrat perpétuel Kraken
 def kraken_symbol(binance_pair):
@@ -212,17 +213,42 @@ def handle(state, changes, strategies, send):
     by_name = {s["name"]: s for s in strategies}
     positions = state.setdefault("positions", {})
     applied = state.setdefault("applied", {})
+    equity = None
+    if os.environ.get("REPRENDRE") == "1" and state.get("pause"):
+        state.pop("pause", None)
+        state.pop("peak_equity", None)
+        send("▶️ Bot Kraken relancé : il reprendra au prochain signal IN.")
+    if not sim and applied and not state.get("pause"):
+        # coupe-circuit : vérifié à chaque passage tant qu'une position est ouverte
+        try:
+            equity = account_value()
+        except Exception as e:
+            equity = None
+            send(f"⚠️ Coupe-circuit Kraken : solde illisible ce passage ({e}), nouvel essai au prochain.")
+    if equity is not None and not sim and applied and not state.get("pause"):
+        peak = max(state.get("peak_equity") or equity, equity)
+        state["peak_equity"] = peak
+        if equity / peak - 1 <= -COUPE_CIRCUIT:
+            state["pause"] = True
+            positions.clear()
+            changes = {}
+            send(f"🛑 COUPE-CIRCUIT Kraken : baisse de {100 * (equity / peak - 1):.1f} % depuis le plus haut "
+                 f"({peak:,.2f} $ → {equity:,.2f} $). Fermeture de toutes les positions, bot en pause. "
+                 "Pour le relancer : GitHub > Actions > Signaux IA+CROSS V3 > Run workflow > cocher « reprendre ».")
+    if state.get("pause"):
+        changes = {n: ev for n, ev in changes.items() if ev != "IN"}
     pending = any(abs(targets(state).get(s, 0.0) - applied.get(s, 0.0)) > 1e-12
                   for s in set(targets(state)) | set(applied))
     if not changes and not pending:
         return
 
     prices, prec = market_data()
-    equity = None
     for name, ev in changes.items():
         if ev == "IN" and name not in positions:
             if equity is None:
                 equity = cfg["capital_sim"] if sim else account_value()
+            if not sim:
+                state["peak_equity"] = max(state.get("peak_equity") or equity, equity)
             capital = equity * cfg["parts"].get(name, 0.0)
             if capital <= 0:
                 continue
